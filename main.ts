@@ -15,7 +15,7 @@
 //
 // Local run:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../token-radar-01-kit/input/snapshot.json
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
@@ -68,20 +68,35 @@ if (issue !== null) fail(`the model wrote a board the gate refuses: ${issue}`);
 function copyFlat(from: string, to: string): string[] {
   if (!existsSync(from)) return [];
   mkdirSync(to, { recursive: true });
+  // The grader reads the output as another user: copied files keep the repo's
+  // read-only modes and a strict umask can close the new directories, so set
+  // the modes the output tree must carry (dirs 0755, files 0644) explicitly.
+  chmodSync(to, 0o755);
   const names: string[] = [];
   for (const name of readdirSync(from).sort()) {
     if (name.startsWith('.')) continue;
     const src = join(from, name);
     if (!statSync(src).isFile()) continue;
-    copyFileSync(src, join(to, name));
+    const dest = join(to, name);
+    copyFileSync(src, dest);
+    chmodSync(dest, 0o644);
     names.push(name);
   }
   return names;
 }
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, 'board.json'), `${JSON.stringify({ rows: radar.rows })}\n`);
-writeFileSync(join(outDir, 'data.js'), dataScript(radar));
+
+/** Write an output file, then pin its mode: the grader reads the output as
+ *  another user, and a strict umask would otherwise leave it private (0600). */
+function writeOut(name: string, content: string): void {
+  const path = join(outDir, name);
+  writeFileSync(path, content);
+  chmodSync(path, 0o644);
+}
+
+writeOut('board.json', `${JSON.stringify({ rows: radar.rows })}\n`);
+writeOut('data.js', dataScript(radar));
 
 const dashFiles = copyFlat(join(repoDir, 'dashboard'), join(outDir, 'dashboard'));
 if (dashFiles.length === 0) fail('dashboard/ is empty: the page is half the entry');
@@ -93,7 +108,7 @@ for (const name of shots) {
 }
 
 // Last, from the copies: the dossier the judge reads.
-writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, DOSSIER_CAPS));
+writeOut('dossier.json', buildDossier(outDir, DOSSIER_CAPS));
 
 process.stdout.write(
   `token launch radar: ${radar.counts.protocols} protocols (${radar.counts.tokenised} trading, ${radar.counts.pre_token} pre-token), ` +
